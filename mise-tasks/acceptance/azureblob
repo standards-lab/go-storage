@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+#MISE description="Start a fresh Azurite, run the azureblob module's tests with AZUREBLOB_TEST_ENDPOINT set so acceptance runs, and stop it whether they pass or fail, printing its log on failure"
+set -e
+export GOWORK=off
+trap 'rc=$?; [ $rc -eq 0 ] || docker compose logs azurite; docker compose down azurite; exit $rc' EXIT
+docker compose up -d --wait --build azurite
+(cd azureblob && AZUREBLOB_TEST_ENDPOINT="http://127.0.0.1:${AZURITE_BLOB_PORT:-10000}/devstoreaccount1" go test -race -count=1 -v ./...)

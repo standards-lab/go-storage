@@ -7,6 +7,22 @@ only; each provider sub-module keeps its own.
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** The `go-core` requirement is v0.14.0. Its v0.13.0 changes `EventKind.Raise` to take
+  an `event.RaiseOptions`, so an importer that calls it changes with this upgrade. The module's
+  own API is unchanged.
+- Each package's unit tests sit in its `test/` directory as an external test package
+  (`<pkg>/test/*_test.go`), `storagetest`'s included; the root package's are in `test/`. No
+  exported API changes.
+- The repository's check runs as step scripts in `scripts/check/` (`go.sh`, `lints.sh`), which
+  `mise run check` runs in turn.
+- Agent tasks live in `.agent/mise-tasks/`, loaded only by the `agent` profile (`mise.agent.toml`,
+  under `MISE_ENV=agent`): one task per check step, and `test`, `vet`, and `lint`. The inline
+  `build`, `test`, `vet`, and `lint` tasks are removed; a person's other tasks are unchanged.
+- `mise run currency` and `mise run upgrade` run the shared `scripts/currency.sh`, the script
+  go-core's and go-database's run, whose `upgrade` moves exactly what its `report` lists.
+
 ## [v0.8.0] - 2026-11-11
 
 `storagetest.NewFake` takes its configuration as one `storagetest.Options` value, not variadic

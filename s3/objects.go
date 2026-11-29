@@ -16,6 +16,7 @@ import (
 	awsmiddleware "github.com/aws/aws-sdk-go-v2/aws/middleware"
 	"github.com/aws/aws-sdk-go-v2/feature/s3/transfermanager"
 	awss3 "github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/aws/smithy-go"
 	smithymiddleware "github.com/aws/smithy-go/middleware"
 
 	"github.com/standards-lab/go-storage"
@@ -33,21 +34,22 @@ const defaultContentType = "application/octet-stream"
 // uploads it a part at a time, concurrency parts in flight, holding the
 // parts the package documentation counts in memory, never the whole body.
 //
-// A failure of body, or a body shorter or longer than a declared Size,
-// fails Put. Before the decision it has sent nothing. During a multipart
-// upload, a failure of body, a part, the completion, or ctx aborts the
-// upload: transfermanager aborts on a context of its own, and Put sends one
-// more AbortMultipartUpload for the same upload ID, because transfermanager
-// drops the error of an abort that fails after another failure, and S3
-// advises a repeat abort to free parts still in flight. An abort that still
-// fails is named in Put's error, since the upload's parts may then remain
-// until a lifecycle rule removes them. Put's abort runs on a context
-// detached from ctx and bounded at 30 seconds, so a cancelled Put still
-// aborts what it started, and it treats NoSuchUpload, the answer for an
-// upload already aborted, as success. A failure of body is returned
-// wrapped and unclassified; any other failure is classified. Either begins
-// "s3:", a failure transfermanager reports included, and an abort named in
-// the error leaves the upload failure's classification as it was.
+// A failure of body, or a body shorter or longer than a declared Size, fails
+// Put. Before the decision it has sent nothing. During a multipart upload, a
+// failure of body, a part, the completion, or ctx aborts the upload:
+// transfermanager aborts on a context of its own, and Put sends one more
+// AbortMultipartUpload for the same upload ID, because S3 advises a repeat
+// abort to free parts still in flight. Put's error leaves out a failure of
+// transfermanager's abort, which transfermanager joins to the upload's
+// failure; Put's own abort that still fails is named in Put's error, since
+// the upload's parts may then remain until a lifecycle rule removes them.
+// Put's abort runs on a context detached from ctx and bounded at 30 seconds,
+// so a cancelled Put still aborts what it started, and it treats
+// NoSuchUpload, the answer for an upload already aborted, as success. A
+// failure of body is returned wrapped and unclassified; any other failure is
+// classified. Either begins "s3:", a failure transfermanager reports
+// included, and an abort named in the error leaves the upload failure's
+// classification as it was.
 //
 // Neither PutObject's answer nor CompleteMultipartUpload's carries a
 // Last-Modified, so a HeadObject follows either for the ModifiedAt the
@@ -123,6 +125,7 @@ func (c *Client) Put(ctx context.Context, key string, body io.Reader, opts stora
 func (c *Client) failedUpload(ctx context.Context, key string, src *bodyReader, err error) error {
 	var abortErr error
 	if mpErr, ok := errors.AsType[transfermanager.MultipartUploadError](err); ok && mpErr.UploadID() != "" {
+		err = fmt.Errorf("multipart upload %s: %w", mpErr.UploadID(), withoutAbortFailure(errors.Unwrap(mpErr)))
 		abortErr = c.abortUpload(ctx, key, mpErr.UploadID())
 	}
 	if src.err != nil {
@@ -134,6 +137,23 @@ func (c *Client) failedUpload(ctx context.Context, key string, src *bodyReader, 
 		return fmt.Errorf("%w (abort of multipart upload failed, parts may remain: %v)", err, abortErr)
 	}
 	return err
+}
+
+func withoutAbortFailure(err error) error {
+	joined, ok := err.(interface{ Unwrap() []error })
+	if !ok {
+		return err
+	}
+	var kept []error
+	for _, e := range joined.Unwrap() {
+		if opErr, ok := errors.AsType[*smithy.OperationError](e); !ok || opErr.Operation() != "AbortMultipartUpload" {
+			kept = append(kept, e)
+		}
+	}
+	if len(kept) == 0 {
+		return err
+	}
+	return errors.Join(kept...)
 }
 
 func (c *Client) abortUpload(ctx context.Context, key, uploadID string) error {

@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+#MISE description="Run every provider's acceptance tests one provider at a time, each against a fresh harness service, running every provider even after one fails"
+rc=0
+mise run acceptance:s3 || rc=1
+mise run acceptance:azureblob || rc=1
+exit $rc

@@ -64,9 +64,20 @@ so a new sub-module is added to both:
 
 ```
 mise run check      # build, vet, format, fix, tidy, test, and lint every module, then lint-context and lint-references; writes nothing
-mise run currency   # report requirements, Go, tools, actions, and images behind their latest
-mise run upgrade    # upgrade every module's go directive and requirements, and the tools, to their latest
+mise run currency   # report tools, Go, requirements, actions, images, and Dockerfile source ARGs behind their latest, a held one with its reason; writes nothing
+mise run upgrade    # move every pin currency reports to its latest, but a held one: tools, then Go and requirements, actions, images, and Dockerfile source ARGs
+mise run fmt        # format all Go source
+mise run tidy       # run go mod tidy in every module
 ```
+
+`mise run check` runs the step scripts in `scripts/check/`: `go.sh`, the Go gates in each module,
+then `lints.sh`. `mise run currency` and `mise run upgrade` run the shared `scripts/currency.sh`'s
+`report` and `upgrade` modes, which run the same scans, so `upgrade` moves exactly what `report`
+lists. Where `MISE_ENV=agent` is set, as `.claude/settings.json` sets it for the agent, mise also
+loads the agent profile, `mise.agent.toml`, which adds the tasks in `.agent/mise-tasks/`: `check:go`
+and `check:lints`, one per step, and `test`, `vet`, and `lint`, one gate each.
+
+Each package's tests sit in its `test/` directory as an external test package.
 
 The unit tests need no service. Each provider's acceptance tests run the conformance suite against
 a real service when its endpoint variable is set, and skip otherwise: `azureblob`'s read
