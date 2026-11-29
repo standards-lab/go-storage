@@ -34,21 +34,22 @@ const defaultContentType = "application/octet-stream"
 // uploads it a part at a time, concurrency parts in flight, holding the
 // parts the package documentation counts in memory, never the whole body.
 //
-// A failure of body, or a body shorter or longer than a declared Size,
-// fails Put. Before the decision it has sent nothing. During a multipart
-// upload, a failure of body, a part, the completion, or ctx aborts the
-// upload: transfermanager aborts on a context of its own and joins the
-// error of an abort that fails to the upload failure, which Put drops, and
-// Put sends one more AbortMultipartUpload for the same upload ID, because S3
-// advises a repeat abort to free parts still in flight. An abort that still
-// fails is named in Put's error, since the upload's parts may then remain
-// until a lifecycle rule removes them. Put's abort runs on a context
-// detached from ctx and bounded at 30 seconds, so a cancelled Put still
-// aborts what it started, and it treats NoSuchUpload, the answer for an
-// upload already aborted, as success. A failure of body is returned
-// wrapped and unclassified; any other failure is classified. Either begins
-// "s3:", a failure transfermanager reports included, and an abort named in
-// the error leaves the upload failure's classification as it was.
+// A failure of body, or a body shorter or longer than a declared Size, fails
+// Put. Before the decision it has sent nothing. During a multipart upload, a
+// failure of body, a part, the completion, or ctx aborts the upload:
+// transfermanager aborts on a context of its own, and Put sends one more
+// AbortMultipartUpload for the same upload ID, because S3 advises a repeat
+// abort to free parts still in flight. Put's error leaves out a failure of
+// transfermanager's abort, which transfermanager joins to the upload's
+// failure; Put's own abort that still fails is named in Put's error, since
+// the upload's parts may then remain until a lifecycle rule removes them.
+// Put's abort runs on a context detached from ctx and bounded at 30 seconds,
+// so a cancelled Put still aborts what it started, and it treats
+// NoSuchUpload, the answer for an upload already aborted, as success. A
+// failure of body is returned wrapped and unclassified; any other failure is
+// classified. Either begins "s3:", a failure transfermanager reports
+// included, and an abort named in the error leaves the upload failure's
+// classification as it was.
 //
 // Neither PutObject's answer nor CompleteMultipartUpload's carries a
 // Last-Modified, so a HeadObject follows either for the ModifiedAt the
