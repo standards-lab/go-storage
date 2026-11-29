@@ -13,5 +13,6 @@ The judgement calls the standards-reviewer applies to go-storage, beyond what `m
 - `architecture/standards/go-elemental/principles/utc-times.md`: `Object.ModifiedAt` in the contract, `storagetest.Fake`, the conformance suite's Location checks, and the times `azureblob` and `s3` parse.
 - `architecture/standards/go-elemental/principles/construction-and-execution.md`: `storagetest.Options`, the one options value `storagetest.NewFake` takes.
 - `architecture/principles/service-tiers.md`: `Client` and the `azureblob` and `s3` adapters beneath it.
+- `architecture/principles/agent-separation.md`: the agent area in `.agent/`, the agent profile in `mise.agent.toml`, and `MISE_ENV=agent` in the Claude settings' `env`.
 - `architecture/principles/comments.md`: every comment; a file's reasoning lives in `docs/design.md`, `docs/provider-assumptions.md` and each `doc.go`.
 - `architecture/principles/context-architecture.md`: the README, `docs/design.md`, `docs/provider-assumptions.md` and each `doc.go`.

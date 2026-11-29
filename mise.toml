@@ -14,36 +14,6 @@ GO_MODULES = ". azureblob s3"
 HOLDS = '''
 '''
 
-[tasks.check]
-description = "Build, vet, format, fix, tidy, test, and lint every module, then run lint-context and lint-references; writes nothing"
-run = '''
-set -eu
-export GOWORK=off
-for mod in $GO_MODULES; do
-  echo "check: $mod"
-  cd "$MISE_PROJECT_ROOT/$mod"
-  go build ./...
-  go vet ./...
-  unformatted=$(gofmt -l .)
-  if [ -n "$unformatted" ]; then echo "gofmt: unformatted files:"; echo "$unformatted"; exit 1; fi
-  go fix -diff ./...
-  go mod tidy -diff
-  go test -race ./...
-  golangci-lint run ./...
-done
-cd "$MISE_PROJECT_ROOT"
-fail=0
-for lint in lint-context lint-references; do
-  if ! command -v "$lint" >/dev/null; then
-    echo "FAIL: $lint is not on PATH; run mise install" >&2
-    fail=1
-  elif ! "$lint"; then
-    fail=1
-  fi
-done
-exit "$fail"
-'''
-
 [tasks.up]
 description = "Start every harness service and wait until each is healthy"
 run = "docker compose up -d --wait --build"
@@ -51,35 +21,6 @@ run = "docker compose up -d --wait --build"
 [tasks.down]
 description = "Stop the harness, discarding its data"
 run = "docker compose down"
-
-[tasks."acceptance:s3"]
-description = "Start a fresh SeaweedFS, run the s3 module's tests with S3_TEST_ENDPOINT set so acceptance runs, and stop it whether they pass or fail, printing its log on failure"
-env = { GOWORK = "off" }
-run = '''
-set -e
-trap 'rc=$?; [ $rc -eq 0 ] || docker compose logs seaweedfs; docker compose down seaweedfs; exit $rc' EXIT
-docker compose up -d --wait --build seaweedfs
-(cd s3 && S3_TEST_ENDPOINT="http://127.0.0.1:${SEAWEEDFS_PORT:-8333}" go test -race -count=1 -v ./...)
-'''
-
-[tasks."acceptance:azureblob"]
-description = "Start a fresh Azurite, run the azureblob module's tests with AZUREBLOB_TEST_ENDPOINT set so acceptance runs, and stop it whether they pass or fail, printing its log on failure"
-env = { GOWORK = "off" }
-run = '''
-set -e
-trap 'rc=$?; [ $rc -eq 0 ] || docker compose logs azurite; docker compose down azurite; exit $rc' EXIT
-docker compose up -d --wait --build azurite
-(cd azureblob && AZUREBLOB_TEST_ENDPOINT="http://127.0.0.1:${AZURITE_BLOB_PORT:-10000}/devstoreaccount1" go test -race -count=1 -v ./...)
-'''
-
-[tasks.acceptance]
-description = "Run every provider's acceptance tests one provider at a time, each against a fresh harness service, running every provider even after one fails"
-run = '''
-rc=0
-mise run acceptance:s3 || rc=1
-mise run acceptance:azureblob || rc=1
-exit $rc
-'''
 
 [tasks.currency]
 description = "Report every mise tool, Go version, requirement, action pin, image tag, and Dockerfile source ARG behind its latest, a held one with its reason; writes nothing"
@@ -89,56 +30,6 @@ run = "scripts/currency.sh report"
 description = "Bump the mise tools, then each module's go directive (to the current Go minor, with no toolchain line) and direct requirements, with a tidy, then the action pins, image tags, Dockerfile FROM tags, and Dockerfile source ARGs, to their latest, but a held one; rewrites mise.toml, go.mod, go.sum, the workflows, and the compose files"
 run = "scripts/currency.sh upgrade"
 
-[tasks.build]
-description = "Build every module in GO_MODULES standalone with GOWORK=off, resolving its pins as a consumer does"
-run = '''
-set -e
-for mod in $GO_MODULES; do
-  echo "==> build: $mod"
-  (cd "$mod" && GOWORK=off go build ./...)
-done
-'''
-
-[tasks.test]
-description = "Run tests across all modules"
-run = '''
-set -e
-for mod in $GO_MODULES; do
-  echo "==> test: $mod"
-  (cd "$mod" && go test -race ./...)
-done
-'''
-
-[tasks.vet]
-description = "Run go vet across all modules"
-run = '''
-set -e
-for mod in $GO_MODULES; do
-  echo "==> vet: $mod"
-  (cd "$mod" && go vet ./...)
-done
-'''
-
 [tasks.fmt]
 description = "Format all Go source"
 run = "gofmt -w ."
-
-[tasks.tidy]
-description = "Run go mod tidy across all modules"
-run = '''
-set -e
-for mod in $GO_MODULES; do
-  echo "==> tidy: $mod"
-  (cd "$mod" && go mod tidy)
-done
-'''
-
-[tasks.lint]
-description = "Run golangci-lint across all modules"
-run = '''
-set -e
-for mod in $GO_MODULES; do
-  echo "==> lint: $mod"
-  (cd "$mod" && golangci-lint run ./...)
-done
-'''
