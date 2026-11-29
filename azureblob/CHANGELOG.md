@@ -13,6 +13,8 @@ sub-module only; the base module keeps its own.
 - **Breaking:** The `go-core` requirement is v0.14.0. Its v0.13.0 changes `EventKind.Raise` to take
   an `event.RaiseOptions`, so an importer that calls it changes with this upgrade. The provider's
   own API is unchanged.
+- The provider's unit and acceptance tests sit in `azureblob/test/` as an external test package;
+  `mise run acceptance:azureblob` runs them there. No exported API changes.
 
 ## [v0.7.0] - 2026-11-11
 

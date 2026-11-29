@@ -15,6 +15,8 @@ changelog covers this sub-module only; the base module keeps its own.
 - The aws-sdk-go-v2 requirements are `aws-sdk-go-v2` v1.48.2, `credentials` v1.21.5,
   `feature/s3/transfermanager` v0.5.14 and `service/s3` v1.116.2, and the `smithy-go`
   requirement is v1.28.11.
+- The provider's unit and acceptance tests sit in `s3/test/` as an external test package;
+  `mise run acceptance:s3` runs them there. No exported API changes.
 
 ## [v0.3.0] - 2026-11-11
 
