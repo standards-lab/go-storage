@@ -9,8 +9,12 @@ changelog covers this sub-module only; the base module keeps its own.
 
 ### Changed
 
-- The aws-sdk-go-v2 requirements are `credentials` v1.21.3, `feature/s3/transfermanager` v0.5.11
-  and `service/s3` v1.116.0.
+- **Breaking:** The `go-core` requirement is v0.14.0. Its v0.13.0 changes `EventKind.Raise` to take
+  an `event.RaiseOptions`, so an importer that calls it changes with this upgrade. The provider's
+  own API is unchanged.
+- The aws-sdk-go-v2 requirements are `aws-sdk-go-v2` v1.48.2, `credentials` v1.21.5,
+  `feature/s3/transfermanager` v0.5.14 and `service/s3` v1.116.2, and the `smithy-go`
+  requirement is v1.28.11.
 
 ## [v0.3.0] - 2026-11-11
 

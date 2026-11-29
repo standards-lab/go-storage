@@ -8,6 +8,12 @@ sub-module only; the base module keeps its own.
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** The `go-core` requirement is v0.14.0. Its v0.13.0 changes `EventKind.Raise` to take
+  an `event.RaiseOptions`, so an importer that calls it changes with this upgrade. The provider's
+  own API is unchanged.
+
 ## [v0.7.0] - 2026-11-11
 
 ### Changed

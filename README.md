@@ -64,8 +64,8 @@ so a new sub-module is added to both:
 
 ```
 mise run check      # build, vet, format, fix, tidy, test, and lint every module, then lint-context and lint-references; writes nothing
-mise run currency   # report requirements, Go, tools, actions, and images behind their latest
-mise run upgrade    # upgrade every module's go directive and requirements, and the tools, to their latest
+mise run currency   # report tools, Go, requirements, actions, and images behind their latest, a held one with its reason
+mise run upgrade    # move the tools, every module's go directive and requirements, the actions, and the images to their latest, but a held one
 ```
 
 The unit tests need no service. Each provider's acceptance tests run the conformance suite against

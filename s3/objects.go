@@ -16,6 +16,7 @@ import (
 	awsmiddleware "github.com/aws/aws-sdk-go-v2/aws/middleware"
 	"github.com/aws/aws-sdk-go-v2/feature/s3/transfermanager"
 	awss3 "github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/aws/smithy-go"
 	smithymiddleware "github.com/aws/smithy-go/middleware"
 
 	"github.com/standards-lab/go-storage"
@@ -36,9 +37,9 @@ const defaultContentType = "application/octet-stream"
 // A failure of body, or a body shorter or longer than a declared Size,
 // fails Put. Before the decision it has sent nothing. During a multipart
 // upload, a failure of body, a part, the completion, or ctx aborts the
-// upload: transfermanager aborts on a context of its own, and Put sends one
-// more AbortMultipartUpload for the same upload ID, because transfermanager
-// drops the error of an abort that fails after another failure, and S3
+// upload: transfermanager aborts on a context of its own and joins the
+// error of an abort that fails to the upload failure, which Put drops, and
+// Put sends one more AbortMultipartUpload for the same upload ID, because S3
 // advises a repeat abort to free parts still in flight. An abort that still
 // fails is named in Put's error, since the upload's parts may then remain
 // until a lifecycle rule removes them. Put's abort runs on a context
@@ -123,6 +124,7 @@ func (c *Client) Put(ctx context.Context, key string, body io.Reader, opts stora
 func (c *Client) failedUpload(ctx context.Context, key string, src *bodyReader, err error) error {
 	var abortErr error
 	if mpErr, ok := errors.AsType[transfermanager.MultipartUploadError](err); ok && mpErr.UploadID() != "" {
+		err = fmt.Errorf("multipart upload %s: %w", mpErr.UploadID(), withoutAbortFailure(errors.Unwrap(mpErr)))
 		abortErr = c.abortUpload(ctx, key, mpErr.UploadID())
 	}
 	if src.err != nil {
@@ -134,6 +136,23 @@ func (c *Client) failedUpload(ctx context.Context, key string, src *bodyReader, 
 		return fmt.Errorf("%w (abort of multipart upload failed, parts may remain: %v)", err, abortErr)
 	}
 	return err
+}
+
+func withoutAbortFailure(err error) error {
+	joined, ok := err.(interface{ Unwrap() []error })
+	if !ok {
+		return err
+	}
+	var kept []error
+	for _, e := range joined.Unwrap() {
+		if opErr, ok := errors.AsType[*smithy.OperationError](e); !ok || opErr.Operation() != "AbortMultipartUpload" {
+			kept = append(kept, e)
+		}
+	}
+	if len(kept) == 0 {
+		return err
+	}
+	return errors.Join(kept...)
 }
 
 func (c *Client) abortUpload(ctx context.Context, key, uploadID string) error {
