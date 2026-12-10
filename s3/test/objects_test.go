@@ -4,12 +4,18 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"encoding/base64"
+	"encoding/binary"
 	"errors"
 	"fmt"
+	"hash/crc32"
 	"html"
 	"io"
+	"log"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -105,6 +111,26 @@ func TestPut_SendsOnePutObjectAndStatsForModifiedAt(t *testing.T) {
 	}
 	if got := reqs[0].Header.Get("Content-Type"); got != "text/plain" {
 		t.Errorf("PutObject Content-Type = %q, want text/plain", got)
+	}
+	want32 := base64.StdEncoding.EncodeToString(binary.BigEndian.AppendUint32(nil, crc32.ChecksumIEEE([]byte("hello"))))
+	if got := reqs[0].Header.Get("X-Amz-Checksum-Crc32"); got != want32 {
+		t.Errorf("PutObject CRC32 = %q, want %q", got, want32)
+	}
+}
+
+func TestPut_OnePartFailureIsPrefixed(t *testing.T) {
+	svc := newService(t, failWith(http.StatusForbidden, "AccessDenied"))
+	c := newClient(t, testConfig(t, svc.endpoint(), nil))
+
+	_, err := c.Put(t.Context(), "k", strings.NewReader("hello"), storage.PutOptions{})
+	if err == nil || !strings.HasPrefix(err.Error(), "s3: ") || strings.HasPrefix(err.Error(), "s3: s3:") {
+		t.Fatalf("Put = %v, want a failure that begins with one \"s3: \"", err)
+	}
+	if errorCode(err) != "AccessDenied" {
+		t.Errorf("Put = %v, want the PutObject's AccessDenied", err)
+	}
+	if ops := operations(svc.Requests()); !slices.Equal(ops, []string{"PutObject"}) {
+		t.Errorf("service saw %v, want one PutObject", ops)
 	}
 }
 
@@ -431,28 +457,139 @@ func TestPut_ConcurrencyBoundsThePartsInFlight(t *testing.T) {
 	}
 }
 
+type generated struct {
+	n, size int64
+}
+
+func (g *generated) Read(p []byte) (int, error) {
+	if g.n >= g.size {
+		return 0, io.EOF
+	}
+	p = p[:min(int64(len(p)), g.size-g.n)]
+	for i := range p {
+		p[i] = byte(g.n + int64(i))
+	}
+	g.n += int64(len(p))
+	return len(p), nil
+}
+
+func liveHeap() uint64 {
+	runtime.GC()
+	var m runtime.MemStats
+	runtime.ReadMemStats(&m)
+	return m.HeapAlloc
+}
+
+type heapPeak struct {
+	mu        sync.Mutex
+	peak      uint64
+	samples   int
+	partSizes []int64
+}
+
+func (h *heapPeak) handler(etag string, lastPart int) http.HandlerFunc {
+	m := multipart{etag: etag, part: func(w http.ResponseWriter, r *http.Request) {
+		if n, _ := strconv.Atoi(r.URL.Query().Get("partNumber")); lastPart > 0 && n > lastPart {
+			s3Error(w, r, http.StatusForbidden, "AccessDenied")
+			return
+		}
+		w.Header().Set("ETag", `"part-`+r.URL.Query().Get("partNumber")+`"`)
+		w.WriteHeader(http.StatusOK)
+	}}.handler()
+	return func(w http.ResponseWriter, r *http.Request) {
+		switch op := operation(recorded{Method: r.Method, Query: r.URL.RawQuery}); op {
+		case "CreateMultipartUpload", "UploadPart":
+			h.mu.Lock()
+			h.peak = max(h.peak, liveHeap())
+			h.samples++
+			if op == "UploadPart" {
+				n, _ := strconv.ParseInt(cmp.Or(r.Header.Get("X-Amz-Decoded-Content-Length"), r.Header.Get("Content-Length")), 10, 64)
+				h.partSizes = append(h.partSizes, n)
+			}
+			h.mu.Unlock()
+		}
+		_, _ = io.Copy(io.Discard, r.Body)
+		m(w, r)
+	}
+}
+
+func TestPut_MultipartHoldsAtMostConcurrencyPlusTwoParts(t *testing.T) {
+	const slack = 1 << 20
+	cases := []struct {
+		name        string
+		partSize    int64
+		concurrency int
+		size        int64
+		declared    bool
+		lastPart    int
+		wantPart    int64
+	}{
+		{"defaults, declared size", 8 << 20, 4, 9*8<<20 + 3, true, 0, 8 << 20},
+		{"defaults, unknown size", 8 << 20, 4, 9*8<<20 + 3, false, 0, 8 << 20},
+		{"5 MiB parts, 2 at once, declared size", 5 << 20, 2, 6*5<<20 + 3, true, 0, 5 << 20},
+		{"5 MiB parts, 2 at once, unknown size", 5 << 20, 2, 6*5<<20 + 3, false, 0, 5 << 20},
+		{"declared size past 10,000 parts", 5 << 20, 2, 10000 * (10<<20 - 1), true, 5, 10 << 20},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := &heapPeak{}
+			srv := httptest.NewServer(h.handler(`"0123456789abcdef0123456789abcdef-9"`, tc.lastPart))
+			defer srv.Close()
+			c := newClient(t, testConfig(t, srv.URL, map[string]string{
+				"part_size":   strconv.FormatInt(tc.partSize, 10),
+				"concurrency": strconv.Itoa(tc.concurrency),
+			}))
+			opts := storage.PutOptions{}
+			if tc.declared {
+				opts.Size = tc.size
+			}
+
+			base := liveHeap()
+			_, err := c.Put(t.Context(), "k", &generated{size: tc.size}, opts)
+			if tc.lastPart == 0 && err != nil {
+				t.Fatalf("Put = %v, want nil", err)
+			}
+			if tc.lastPart > 0 && errorCode(err) != "AccessDenied" {
+				t.Fatalf("Put = %v, want the scripted AccessDenied past part %d", err, tc.lastPart)
+			}
+
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			if h.samples < tc.concurrency+3 {
+				t.Fatalf("heap sampled %d times, want at CreateMultipartUpload and at least %d UploadParts", h.samples, tc.concurrency+2)
+			}
+			if got := slices.Max(h.partSizes); got != tc.wantPart {
+				t.Errorf("largest part = %d bytes, want %d", got, tc.wantPart)
+			}
+			bound := uint64(tc.wantPart*int64(tc.concurrency+2) + 1)
+			rise := h.peak - min(base, h.peak)
+			t.Logf("peak rise %d bytes (%.2f parts), bound %d bytes", rise, float64(rise)/float64(tc.wantPart), bound)
+			if rise > bound+slack {
+				t.Errorf("peak heap rise = %d bytes, want at most part_size × (concurrency + 2) + 1 = %d, within %d", rise, bound, slack)
+			}
+		})
+	}
+}
+
 func TestPut_MultipartFailuresAbort(t *testing.T) {
 	broke := errors.New("source broke")
 	sevenMiB := func() io.Reader { return bytes.NewReader(make([]byte, 7<<20)) }
 	cases := []struct {
-		name     string
-		body     io.Reader
-		size     int64
-		m        multipart
-		complete bool
-		want     func(error) bool
+		name string
+		body io.Reader
+		size int64
+		m    multipart
+		want func(error) bool
 	}{
-		{"body fails midway", io.MultiReader(sevenMiB(), iotest.ErrReader(broke)), 0, multipart{}, false,
+		{"body fails midway", io.MultiReader(sevenMiB(), iotest.ErrReader(broke)), 0, multipart{},
 			func(err error) bool { return errors.Is(err, broke) && !errors.Is(err, storage.ErrUnavailable) }},
-		{"shorter than declared", sevenMiB(), 12 << 20, multipart{}, false, func(err error) bool {
+		{"shorter than declared", sevenMiB(), 12 << 20, multipart{}, func(err error) bool {
 			return errors.Is(err, io.ErrUnexpectedEOF) && strings.Contains(err.Error(), "short of the declared size")
 		}},
-		{"longer than declared", bytes.NewReader(make([]byte, 12<<20)), 11 << 20, multipart{}, false, func(err error) bool {
+		{"longer than declared", bytes.NewReader(make([]byte, 12<<20)), 11 << 20, multipart{}, func(err error) bool {
 			return strings.Contains(err.Error(), "longer than the declared size")
 		}},
-		{"part fails", sevenMiB(), 0, multipart{part: failWith(http.StatusServiceUnavailable, "ServiceUnavailable")}, false,
-			func(err error) bool { return errors.Is(err, storage.ErrUnavailable) }},
-		{"completion fails", sevenMiB(), 0, multipart{complete: failWith(http.StatusInternalServerError, "InternalError")}, true,
+		{"part fails", sevenMiB(), 0, multipart{part: failWith(http.StatusServiceUnavailable, "ServiceUnavailable")},
 			func(err error) bool { return errors.Is(err, storage.ErrUnavailable) }},
 	}
 	for _, tc := range cases {
@@ -468,7 +605,47 @@ func TestPut_MultipartFailuresAbort(t *testing.T) {
 			if strings.Contains(err.Error(), "parts may remain") {
 				t.Errorf("Put = %v, want no abort failure", err)
 			}
-			wantAborts(t, svc.Requests(), 2, tc.complete)
+			wantAborts(t, svc.Requests(), 2, false)
+		})
+	}
+}
+
+func TestPut_FailedCompletionLogsNothingAndAbortsOnce(t *testing.T) {
+	cases := []struct {
+		name   string
+		abort  http.HandlerFunc
+		remain bool
+	}{
+		{"abort succeeds", status(http.StatusNoContent), false},
+		{"abort answers NoSuchUpload", failWith(http.StatusNotFound, "NoSuchUpload"), false},
+		{"abort fails", failWith(http.StatusForbidden, "AccessDenied"), true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			m := multipart{
+				etag:     `"never"`,
+				complete: failWith(http.StatusInternalServerError, "InternalError"),
+				abort:    tc.abort,
+			}
+			svc := newService(t, m.handler())
+			c := newClient(t, testConfig(t, svc.endpoint(), map[string]string{"part_size": strconv.Itoa(testPartSize)}))
+
+			var logged bytes.Buffer
+			defer log.SetOutput(log.Writer())
+			log.SetOutput(&logged)
+			_, err := c.Put(t.Context(), "k", bytes.NewReader(make([]byte, 7<<20)), storage.PutOptions{})
+
+			if logged.Len() != 0 {
+				t.Errorf("standard logger wrote %q, want nothing", logged.String())
+			}
+			if errorCode(err) != "InternalError" || !strings.HasPrefix(err.Error(), "s3: ") || !strings.Contains(err.Error(), "multipart upload "+testUploadID+": ") {
+				t.Fatalf("Put = %v, want the completion's InternalError for upload %s", err, testUploadID)
+			}
+			wantOnly(t, "Put", err, storage.ErrUnavailable)
+			if got := strings.Contains(err.Error(), "parts may remain"); got != tc.remain {
+				t.Errorf("Put = %v, want an abort failure named: %v", err, tc.remain)
+			}
+			wantAborts(t, svc.Requests(), 1, true)
 		})
 	}
 }

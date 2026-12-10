@@ -114,12 +114,12 @@ of its concurrent `Put`s.
 floor, and at the service's 10,000-part limit admits a body of unknown size up to 80 GiB; a
 declared `Size` raises the part size as far as it needs. The part ceiling is S3's 5 GiB. Four
 parts in flight, within the same 1 to 32 as `azureblob`'s workers, overlap request latency. A
-`Put` holds more memory than on `azureblob`. A part is twice a block, transfermanager reads ahead
-of the parts in flight, and while the upload starts, `Put`'s own buffer, which decides between one
-`PutObject` and a multipart upload, is still held beside transfermanager's. The package
-documentation counts the bytes: at the defaults a multipart `Put` reads 48 MiB ahead of the parts
-the service has acknowledged and holds up to 64 MiB while it starts. A body of at most one part is
-one `PutObject` sent from that buffer. As with `azureblob`, a process holds the per-`Put` figure
+`Put` holds more memory than on `azureblob`. A part is twice a block, and transfermanager holds its
+first read, a part and one byte that decides between one `PutObject` and a multipart upload, beside
+the parts in flight; `Put` keeps no buffer of its own. The package documentation counts the bytes:
+at the defaults a multipart `Put` holds at most 48 MiB of its body, and one byte, from the start of
+the upload to its end, whether its size is declared or not. A body of at most one part is one
+`PutObject` sent from that first read. As with `azureblob`, a process holds the per-`Put` figure
 once for each of its concurrent `Put`s.
 
 ## What the SDKs do beneath the adapters
@@ -143,11 +143,22 @@ Each adapter works around SDK behavior that the adapter's package documentation 
   credentials file and takes none of its options from the environment, so `s3.New` sets every
   option it builds. Request middleware still reads a few environment variables that shape only
   headers such as the user agent.
-- **transfermanager's options.** Its threshold is set to the part size, so it would take a
-  body of one part as a multipart upload; `Put` sends that body as a `PutObject` itself and hands
-  transfermanager only a longer one. transfermanager's concurrency is its number of part workers,
-  so it bounds the `UploadPart` requests in flight, and its fail timeout gives the abort after a
-  failure a context of its own, so the caller's cancellation does not cancel the abort too.
+- **transfermanager's options.** Its threshold is set to the part size plus one byte, so
+  transfermanager itself sends a body of at most one part as one `PutObject` and a longer one as a
+  multipart upload; `Put` hands it every body and keeps no buffer of its own. transfermanager's
+  concurrency is its number of part workers, so it bounds the `UploadPart` requests in flight, and
+  its fail timeout gives the abort after a failure a context of its own, so the caller's
+  cancellation does not cancel the abort too.
+- **transfermanager's log.** transfermanager v0.6.5 writes a failed `CompleteMultipartUpload` to
+  the standard library's logger with `log.Printf` and then aborts the upload. A library that
+  returns its errors writes nothing to a process-wide logger, so `Put` hands `UploadObject`, through
+  its per-call options, a client that wraps its own and whose `CompleteMultipartUpload` records a
+  failure and answers transfermanager with an empty success. transfermanager then logs nothing and
+  aborts nothing, and `Put` discards `UploadObject`'s result: it aborts the upload once itself, on
+  its detached 30-second context with `NoSuchUpload` counted as success, and returns the
+  completion's failure, classified, with any abort failure named. Every part has finished before
+  transfermanager completes, so one abort leaves nothing in flight. Any other failure takes
+  transfermanager's own path, which logs nothing.
 - **Times.** The Azure SDK parses a `Last-Modified` header with `time.RFC1123`, and the AWS SDK
   falls back to RFC 850 for a date that is not an IMF-fixdate; either places the time in a fixed
   "GMT" zone, or in `time.Local` on a host whose zone abbreviates GMT, such as Europe/London.

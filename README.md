@@ -81,7 +81,7 @@ Each package's tests sit in its `test/` directory as an external test package.
 
 The unit tests need no service. Each provider's acceptance tests run the conformance suite against
 a real service when its endpoint variable is set, and skip otherwise: `azureblob`'s read
-`AZUREBLOB_TEST_ENDPOINT` and `s3`'s read `S3_TEST_ENDPOINT`. The acceptance harness is a compose
+`AZUREBLOB_TEST_ENDPOINT` and `s3`'s read `S3_TEST_ENDPOINT`. The acceptance services are a compose
 stack with one service per provider, Azurite and SeaweedFS, each keeping its data on tmpfs, so
 every start is empty. Each service builds from `compose/<service>/Dockerfile`, whose `FROM` line
 is its one image pin and which carries its configuration and health check. `SEAWEEDFS_PORT` and
@@ -89,8 +89,8 @@ is its one image pin and which carries its configuration and health check. `SEAW
 endpoints follow them. CI runs the same `acceptance` task:
 
 ```
-mise run up                    # start every harness service and wait until each is healthy
-mise run down                  # stop the harness, discarding its data
+mise run blob:up               # start every acceptance service and wait until each is healthy
+mise run blob:down             # stop the acceptance services, discarding their data
 mise run acceptance            # run every provider's acceptance tests, each against a fresh service
 mise run acceptance:s3         # run s3's tests, acceptance included, against SeaweedFS
 mise run acceptance:azureblob  # run azureblob's tests, acceptance included, against Azurite

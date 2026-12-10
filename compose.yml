@@ -1,4 +1,4 @@
-# go-storage's test-only acceptance harness: one service per provider, each built from
+# go-storage's test-only acceptance services: one per provider, each built from
 # compose/<service>/Dockerfile.
 # See README.md
 name: go-storage

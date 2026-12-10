@@ -1,7 +1,6 @@
 package s3
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -17,39 +16,44 @@ import (
 	"github.com/aws/aws-sdk-go-v2/feature/s3/transfermanager"
 	awss3 "github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/smithy-go"
-	smithymiddleware "github.com/aws/smithy-go/middleware"
 
 	"github.com/standards-lab/go-storage"
 )
 
 const defaultContentType = "application/octet-stream"
 
-// Put sends a body of at most one part as a single PutObject and a longer
-// one as a multipart upload through transfermanager, so the object appears
-// whole or not at all. It reads the body through a part and one byte more
-// into memory to decide. A body that fits is sent from that buffer, which
-// is seekable, as the SDK needs to sign a request over plain HTTP, with its
-// length and content type: application/octet-stream when opts gives none.
-// A longer body, of declared or unknown size, streams on: transfermanager
-// uploads it a part at a time, concurrency parts in flight, holding the
-// parts the package documentation counts in memory, never the whole body.
+// Put sends a body through transfermanager, so the object appears whole or
+// not at all: a body of at most one part as a single PutObject and a longer
+// one as a multipart upload. transfermanager reads the body through a part
+// and one byte more into memory to decide; Put keeps no buffer of its own.
+// A body that fits is sent from that read, which is seekable, as the SDK
+// needs to sign a request over plain HTTP, with its length and content
+// type: application/octet-stream when opts gives none. A longer body, of
+// declared or unknown size, streams on: transfermanager uploads it a part
+// at a time, concurrency parts in flight, holding the parts the package
+// documentation counts in memory, never the whole body.
 //
 // A failure of body, or a body shorter or longer than a declared Size, fails
 // Put. Before the decision it has sent nothing. During a multipart upload, a
-// failure of body, a part, the completion, or ctx aborts the upload:
-// transfermanager aborts on a context of its own, and Put sends one more
-// AbortMultipartUpload for the same upload ID, because S3 advises a repeat
-// abort to free parts still in flight. Put's error leaves out a failure of
-// transfermanager's abort, which transfermanager joins to the upload's
-// failure; Put's own abort that still fails is named in Put's error, since
-// the upload's parts may then remain until a lifecycle rule removes them.
-// Put's abort runs on a context detached from ctx and bounded at 30 seconds,
-// so a cancelled Put still aborts what it started, and it treats
-// NoSuchUpload, the answer for an upload already aborted, as success. A
-// failure of body is returned wrapped and unclassified; any other failure is
-// classified. Either begins "s3:", a failure transfermanager reports
-// included, and an abort named in the error leaves the upload failure's
-// classification as it was.
+// failure of body, a part, or ctx aborts the upload: transfermanager aborts
+// on a context of its own, and Put sends one more AbortMultipartUpload for
+// the same upload ID, because S3 advises a repeat abort to free parts still
+// in flight. After a failed CompleteMultipartUpload, Put alone aborts the
+// upload, once, since no part is in flight by then: Put hands transfermanager
+// a client whose CompleteMultipartUpload records the failure for Put and
+// answers transfermanager with success, so transfermanager neither aborts
+// nor writes the failure to the standard library's logger, and Put writes
+// nothing there either. Put's error leaves
+// out a failure of transfermanager's abort, which transfermanager joins to
+// the upload's failure; Put's own abort that still fails is named in Put's
+// error, since the upload's parts may then remain until a lifecycle rule
+// removes them. Put's abort runs on a context detached from ctx and bounded
+// at 30 seconds, so a cancelled Put still aborts what it started, and it
+// treats NoSuchUpload, the answer for an upload already aborted, as
+// success. A failure of body is returned wrapped and unclassified; any other
+// failure is classified. Either begins "s3:", a failure transfermanager
+// reports included, and an abort named in the error leaves the upload
+// failure's classification as it was.
 //
 // Neither PutObject's answer nor CompleteMultipartUpload's carries a
 // Last-Modified, so a HeadObject follows either for the ModifiedAt the
@@ -72,61 +76,69 @@ func (c *Client) Put(ctx context.Context, key string, body io.Reader, opts stora
 	}
 
 	src := &bodyReader{r: body, size: opts.Size}
-	var buf bytes.Buffer
+	in := &transfermanager.UploadObjectInput{
+		Bucket:      aws.String(c.bucket),
+		Key:         aws.String(key),
+		Body:        src,
+		ContentType: aws.String(contentType),
+	}
 	if opts.Size > 0 {
-		buf.Grow(int(min(opts.Size, c.partSize+1)))
+		in.ContentLength = aws.Int64(opts.Size)
 	}
-	n, err := buf.ReadFrom(io.LimitReader(src, c.partSize+1))
+	hold := &completionHold{S3APIClient: c.s3}
+	out, err := c.uploader.UploadObject(ctx, in, c.partOptions(opts.Size), func(o *transfermanager.Options) { o.S3 = hold })
 	if err != nil {
-		return storage.Object{}, fmt.Errorf("s3: read body: %w", err)
+		uploadID := ""
+		if mpErr, ok := errors.AsType[transfermanager.MultipartUploadError](err); ok && mpErr.UploadID() != "" {
+			uploadID, err = mpErr.UploadID(), withoutAbortFailure(errors.Unwrap(mpErr))
+		}
+		return storage.Object{}, c.failedUpload(ctx, key, src, uploadID, err)
 	}
-
-	obj := storage.Object{Key: key, ContentType: contentType}
-	var meta smithymiddleware.Metadata
-	if n <= c.partSize {
-		out, err := c.s3.PutObject(ctx, &awss3.PutObjectInput{
-			Bucket:        aws.String(c.bucket),
-			Key:           aws.String(key),
-			Body:          bytes.NewReader(buf.Bytes()),
-			ContentLength: aws.Int64(n),
-			ContentType:   aws.String(contentType),
-		})
-		if err != nil {
-			return storage.Object{}, classify(err)
-		}
-		obj.ETag, meta = entityTag(out.ETag), out.ResultMetadata
-	} else {
-		in := &transfermanager.UploadObjectInput{
-			Bucket:      aws.String(c.bucket),
-			Key:         aws.String(key),
-			Body:        io.MultiReader(&buf, src),
-			ContentType: aws.String(contentType),
-		}
-		if opts.Size > 0 {
-			in.ContentLength = aws.Int64(opts.Size)
-		}
-		out, err := c.uploader.UploadObject(ctx, in)
-		if err != nil {
-			return storage.Object{}, c.failedUpload(ctx, key, src, err)
-		}
-		obj.ETag, meta = entityTag(out.ETag), out.ResultMetadata
+	if hold.err != nil {
+		return storage.Object{}, c.failedUpload(ctx, key, src, hold.uploadID, hold.err)
 	}
-	obj.Size = src.n
+	obj := storage.Object{Key: key, Size: src.n, ContentType: contentType, ETag: entityTag(out.ETag)}
 
 	head, headErr := c.s3.HeadObject(ctx, &awss3.HeadObjectInput{Bucket: aws.String(c.bucket), Key: aws.String(key)})
 	if headErr == nil && entityTag(head.ETag) == obj.ETag {
 		obj.ModifiedAt = aws.ToTime(head.LastModified).UTC()
-	} else if date, ok := awsmiddleware.GetServerTime(meta); ok {
+	} else if date, ok := awsmiddleware.GetServerTime(out.ResultMetadata); ok {
 		obj.ModifiedAt = date.UTC()
 	}
 	return obj, nil
 }
 
-func (c *Client) failedUpload(ctx context.Context, key string, src *bodyReader, err error) error {
+func (c *Client) partOptions(size int64) func(*transfermanager.Options) {
+	partSize := c.partSize
+	if size/partSize >= maxUploadParts {
+		partSize = size/maxUploadParts + 1
+	}
+	return func(o *transfermanager.Options) {
+		o.PartSizeBytes = partSize
+		o.MultipartUploadThreshold = partSize + 1
+	}
+}
+
+type completionHold struct {
+	transfermanager.S3APIClient
+	uploadID string
+	err      error
+}
+
+func (h *completionHold) CompleteMultipartUpload(ctx context.Context, in *awss3.CompleteMultipartUploadInput, optFns ...func(*awss3.Options)) (*awss3.CompleteMultipartUploadOutput, error) {
+	out, err := h.S3APIClient.CompleteMultipartUpload(ctx, in, optFns...)
+	if err != nil {
+		h.uploadID, h.err = aws.ToString(in.UploadId), err
+		return &awss3.CompleteMultipartUploadOutput{}, nil
+	}
+	return out, nil
+}
+
+func (c *Client) failedUpload(ctx context.Context, key string, src *bodyReader, uploadID string, err error) error {
 	var abortErr error
-	if mpErr, ok := errors.AsType[transfermanager.MultipartUploadError](err); ok && mpErr.UploadID() != "" {
-		err = fmt.Errorf("multipart upload %s: %w", mpErr.UploadID(), withoutAbortFailure(errors.Unwrap(mpErr)))
-		abortErr = c.abortUpload(ctx, key, mpErr.UploadID())
+	if uploadID != "" {
+		err = fmt.Errorf("multipart upload %s: %w", uploadID, err)
+		abortErr = c.abortUpload(ctx, key, uploadID)
 	}
 	if src.err != nil {
 		err = fmt.Errorf("s3: read body: %w", src.err)

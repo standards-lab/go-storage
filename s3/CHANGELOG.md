@@ -12,11 +12,24 @@ changelog covers this sub-module only; the base module keeps its own.
 - **Breaking:** The `go-core` requirement is v0.14.0. Its v0.13.0 changes `EventKind.Raise` to take
   an `event.RaiseOptions`, so an importer that calls it changes with this upgrade. The provider's
   own API is unchanged.
-- The aws-sdk-go-v2 requirements are `aws-sdk-go-v2` v1.48.2, `credentials` v1.21.5,
-  `feature/s3/transfermanager` v0.5.14 and `service/s3` v1.116.2, and the `smithy-go`
-  requirement is v1.28.11.
+- The aws-sdk-go-v2 requirements are `aws-sdk-go-v2` v1.49.1, `credentials` v1.21.10,
+  `feature/s3/transfermanager` v0.6.5 and `service/s3` v1.118.0, and the `smithy-go`
+  requirement is v1.29.0.
 - The provider's unit and acceptance tests sit in `s3/test/` as an external test package;
   `mise run acceptance:s3` runs them there. No exported API changes.
+
+### Fixed
+
+- A multipart `Put` holds at most `part_size` × (`concurrency` + 2) bytes of its body, plus one
+  byte, from the start of the upload to its end: 48 MiB at the defaults, where it held up to
+  56 MiB while the upload started, or 64 MiB for a body of unknown size. `Put` no longer keeps a
+  buffer of its own to decide between one `PutObject` and a multipart upload; transfermanager
+  decides from its first read. A one-part `Put` now carries a CRC32 checksum, as each part of a
+  multipart upload does, and its failure begins `s3:`, as a multipart upload's does.
+- A failed `CompleteMultipartUpload` writes nothing to the standard library's logger, where
+  transfermanager logged it. `Put` aborts the upload once, where transfermanager and `Put` each
+  aborted it, treats `NoSuchUpload` as success, and returns the completion's failure, classified,
+  with any abort failure named, as before.
 
 ## [v0.3.0] - 2026-11-11
 

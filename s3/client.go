@@ -31,6 +31,7 @@ const (
 	defaultPartSize int64 = 8 << 20
 	minPartSize     int64 = 5 << 20
 	maxPartSize     int64 = 5 << 30
+	maxUploadParts  int64 = 10000
 )
 
 const (
@@ -114,8 +115,6 @@ func New(cfg storage.Config) (*Client, error) {
 	}
 	client := awss3.New(opts)
 	uploader := transfermanager.New(client, func(o *transfermanager.Options) {
-		o.PartSizeBytes = partSize
-		o.MultipartUploadThreshold = partSize
 		o.Concurrency = concurrency
 		o.FailTimeout = abortTimeout
 	})

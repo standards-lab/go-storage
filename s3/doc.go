@@ -77,20 +77,14 @@
 // behavior is kept: a request carries a checksum when the operation
 // supports one.
 //
-// A multipart Put reads at most part_size × (concurrency + 2) bytes of its
-// body ahead of the parts the service has acknowledged, 48 MiB at the
-// defaults: transfermanager's concurrency + 1 part buffers and its copy of
-// the first part. It holds more in memory while it starts: Put's own buffer
-// of part_size + 1 bytes, which decides between one PutObject and a
-// multipart upload, is still held when transfermanager has copied the
-// first part out of it and allocated its part buffers, so a Put holds up
-// to part_size × (concurrency + 3) bytes, 56 MiB at the defaults. For a
-// body of unknown size that buffer grows by doubling, to as much as twice
-// its length, so such a Put holds up to part_size × (concurrency + 4)
-// bytes, 64 MiB at the defaults. Once the first part is sent, a Put holds
-// its concurrency + 1 part buffers. A declared Size beyond 10,000 parts
-// raises the part size, as the part_size entry says, and every part
-// buffer but Put's own grows with it.
+// A multipart Put holds at most part_size × (concurrency + 2) bytes of its
+// body, plus one byte, from the start of the upload to its end, 48 MiB at
+// the defaults, whether Size is declared or not: transfermanager's
+// concurrency + 1 part buffers and its first read of part_size + 1 bytes,
+// which decides between one PutObject and a multipart upload and is held
+// until the first part is sent. Put keeps no buffer of its own. A declared
+// Size beyond 10,000 parts raises the part size, as the part_size entry
+// says, and every buffer grows with it.
 //
 // # Containers
 //
@@ -112,12 +106,13 @@
 //
 // # Objects
 //
-// [Client.Put] is all or nothing: it sends a body of at most one part as a
-// single PutObject and a longer one as a multipart upload through
-// transfermanager, aborted on failure; its doc comment states how it reads
-// the body, aborts, and reports ModifiedAt. An upload in progress is not an
-// object: Get, Stat, and List do not see it until it completes, and its
-// ETag then has the multipart form "<hex>-<parts>".
+// [Client.Put] is all or nothing: it sends a body through transfermanager,
+// one of at most one part as a single PutObject and a longer one as a
+// multipart upload, aborted on failure; its doc comment states how it reads
+// the body, aborts, keeps a failure out of the standard library's logger,
+// and reports ModifiedAt. An upload in progress is not an object: Get,
+// Stat, and List do not see it until it completes, and its ETag then has
+// the multipart form "<hex>-<parts>".
 //
 // [Client.Get] sends GetObject and streams its body, resuming a failed read
 // as the try_timeout entry describes. The SDK validates a body's checksum,
@@ -139,7 +134,7 @@
 //
 // The module pins aws-sdk-go-v2's service/s3, its credentials and smithy-go,
 // and feature/s3/transfermanager for multipart upload. transfermanager is
-// v0 (v0.5.14), held as a stated exception the way go-observability holds
+// v0 (v0.6.5), held as a stated exception the way go-observability holds
 // otelhttp: AWS has not released it past v0, it is the maintained successor
 // to the deprecated feature/s3/manager, it is maintained by the project
 // that defines the ecosystem, and it adds no dependency beyond the SDK
