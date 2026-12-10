@@ -115,8 +115,6 @@ func New(cfg storage.Config) (*Client, error) {
 	}
 	client := awss3.New(opts)
 	uploader := transfermanager.New(client, func(o *transfermanager.Options) {
-		o.PartSizeBytes = partSize
-		o.MultipartUploadThreshold = partSize + 1
 		o.Concurrency = concurrency
 		o.FailTimeout = abortTimeout
 	})

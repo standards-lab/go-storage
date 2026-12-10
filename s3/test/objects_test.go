@@ -528,7 +528,7 @@ func TestPut_MultipartHoldsAtMostConcurrencyPlusTwoParts(t *testing.T) {
 		{"defaults, unknown size", 8 << 20, 4, 9*8<<20 + 3, false, 0, 8 << 20},
 		{"5 MiB parts, 2 at once, declared size", 5 << 20, 2, 6*5<<20 + 3, true, 0, 5 << 20},
 		{"5 MiB parts, 2 at once, unknown size", 5 << 20, 2, 6*5<<20 + 3, false, 0, 5 << 20},
-		{"declared size past 10,000 parts", 5 << 20, 2, 10000 * 6553792, true, 5, 6553793},
+		{"declared size past 10,000 parts", 5 << 20, 2, 10000 * (10<<20 - 1), true, 5, 10 << 20},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
