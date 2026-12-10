@@ -18,6 +18,15 @@ changelog covers this sub-module only; the base module keeps its own.
 - The provider's unit and acceptance tests sit in `s3/test/` as an external test package;
   `mise run acceptance:s3` runs them there. No exported API changes.
 
+### Fixed
+
+- A multipart `Put` holds at most `part_size` × (`concurrency` + 2) bytes of its body, plus one
+  byte, from the start of the upload to its end: 48 MiB at the defaults, where it held up to
+  56 MiB while the upload started, or 64 MiB for a body of unknown size. `Put` no longer keeps a
+  buffer of its own to decide between one `PutObject` and a multipart upload; transfermanager
+  decides from its first read. A one-part `Put` now carries a CRC32 checksum, as each part of a
+  multipart upload does, and its failure begins `s3:`, as a multipart upload's does.
+
 ## [v0.3.0] - 2026-11-11
 
 ### Changed

@@ -4,12 +4,17 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"encoding/base64"
+	"encoding/binary"
 	"errors"
 	"fmt"
+	"hash/crc32"
 	"html"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -105,6 +110,26 @@ func TestPut_SendsOnePutObjectAndStatsForModifiedAt(t *testing.T) {
 	}
 	if got := reqs[0].Header.Get("Content-Type"); got != "text/plain" {
 		t.Errorf("PutObject Content-Type = %q, want text/plain", got)
+	}
+	want32 := base64.StdEncoding.EncodeToString(binary.BigEndian.AppendUint32(nil, crc32.ChecksumIEEE([]byte("hello"))))
+	if got := reqs[0].Header.Get("X-Amz-Checksum-Crc32"); got != want32 {
+		t.Errorf("PutObject CRC32 = %q, want %q", got, want32)
+	}
+}
+
+func TestPut_OnePartFailureIsPrefixed(t *testing.T) {
+	svc := newService(t, failWith(http.StatusForbidden, "AccessDenied"))
+	c := newClient(t, testConfig(t, svc.endpoint(), nil))
+
+	_, err := c.Put(t.Context(), "k", strings.NewReader("hello"), storage.PutOptions{})
+	if err == nil || !strings.HasPrefix(err.Error(), "s3: ") || strings.HasPrefix(err.Error(), "s3: s3:") {
+		t.Fatalf("Put = %v, want a failure that begins with one \"s3: \"", err)
+	}
+	if errorCode(err) != "AccessDenied" {
+		t.Errorf("Put = %v, want the PutObject's AccessDenied", err)
+	}
+	if ops := operations(svc.Requests()); !slices.Equal(ops, []string{"PutObject"}) {
+		t.Errorf("service saw %v, want one PutObject", ops)
 	}
 }
 
@@ -426,6 +451,120 @@ func TestPut_ConcurrencyBoundsThePartsInFlight(t *testing.T) {
 			defer f.mu.Unlock()
 			if f.most != tc.want {
 				t.Errorf("most UploadParts in flight at once = %d, want %d", f.most, tc.want)
+			}
+		})
+	}
+}
+
+type generated struct {
+	n, size int64
+}
+
+func (g *generated) Read(p []byte) (int, error) {
+	if g.n >= g.size {
+		return 0, io.EOF
+	}
+	p = p[:min(int64(len(p)), g.size-g.n)]
+	for i := range p {
+		p[i] = byte(g.n + int64(i))
+	}
+	g.n += int64(len(p))
+	return len(p), nil
+}
+
+func liveHeap() uint64 {
+	runtime.GC()
+	var m runtime.MemStats
+	runtime.ReadMemStats(&m)
+	return m.HeapAlloc
+}
+
+type heapPeak struct {
+	mu        sync.Mutex
+	peak      uint64
+	samples   int
+	partSizes []int64
+}
+
+func (h *heapPeak) handler(etag string, lastPart int) http.HandlerFunc {
+	m := multipart{etag: etag, part: func(w http.ResponseWriter, r *http.Request) {
+		if n, _ := strconv.Atoi(r.URL.Query().Get("partNumber")); lastPart > 0 && n > lastPart {
+			s3Error(w, r, http.StatusForbidden, "AccessDenied")
+			return
+		}
+		w.Header().Set("ETag", `"part-`+r.URL.Query().Get("partNumber")+`"`)
+		w.WriteHeader(http.StatusOK)
+	}}.handler()
+	return func(w http.ResponseWriter, r *http.Request) {
+		switch op := operation(recorded{Method: r.Method, Query: r.URL.RawQuery}); op {
+		case "CreateMultipartUpload", "UploadPart":
+			h.mu.Lock()
+			h.peak = max(h.peak, liveHeap())
+			h.samples++
+			if op == "UploadPart" {
+				n, _ := strconv.ParseInt(cmp.Or(r.Header.Get("X-Amz-Decoded-Content-Length"), r.Header.Get("Content-Length")), 10, 64)
+				h.partSizes = append(h.partSizes, n)
+			}
+			h.mu.Unlock()
+		}
+		_, _ = io.Copy(io.Discard, r.Body)
+		m(w, r)
+	}
+}
+
+func TestPut_MultipartHoldsAtMostConcurrencyPlusTwoParts(t *testing.T) {
+	const slack = 1 << 20
+	cases := []struct {
+		name        string
+		partSize    int64
+		concurrency int
+		size        int64
+		declared    bool
+		lastPart    int
+		wantPart    int64
+	}{
+		{"defaults, declared size", 8 << 20, 4, 9*8<<20 + 3, true, 0, 8 << 20},
+		{"defaults, unknown size", 8 << 20, 4, 9*8<<20 + 3, false, 0, 8 << 20},
+		{"5 MiB parts, 2 at once, declared size", 5 << 20, 2, 6*5<<20 + 3, true, 0, 5 << 20},
+		{"5 MiB parts, 2 at once, unknown size", 5 << 20, 2, 6*5<<20 + 3, false, 0, 5 << 20},
+		{"declared size past 10,000 parts", 5 << 20, 2, 10000 * 6553792, true, 5, 6553793},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := &heapPeak{}
+			srv := httptest.NewServer(h.handler(`"0123456789abcdef0123456789abcdef-9"`, tc.lastPart))
+			defer srv.Close()
+			c := newClient(t, testConfig(t, srv.URL, map[string]string{
+				"part_size":   strconv.FormatInt(tc.partSize, 10),
+				"concurrency": strconv.Itoa(tc.concurrency),
+			}))
+			opts := storage.PutOptions{}
+			if tc.declared {
+				opts.Size = tc.size
+			}
+
+			base := liveHeap()
+			_, err := c.Put(t.Context(), "k", &generated{size: tc.size}, opts)
+			if tc.lastPart == 0 && err != nil {
+				t.Fatalf("Put = %v, want nil", err)
+			}
+			if tc.lastPart > 0 && errorCode(err) != "AccessDenied" {
+				t.Fatalf("Put = %v, want the scripted AccessDenied past part %d", err, tc.lastPart)
+			}
+
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			if h.samples < tc.concurrency+3 {
+				t.Fatalf("heap sampled %d times, want at CreateMultipartUpload and at least %d UploadParts", h.samples, tc.concurrency+2)
+			}
+			if got := slices.Max(h.partSizes); got != tc.wantPart {
+				t.Errorf("largest part = %d bytes, want %d", got, tc.wantPart)
+			}
+			bound := uint64(tc.wantPart*int64(tc.concurrency+2) + 1)
+			rise := h.peak - min(base, h.peak)
+			t.Logf("peak rise %d bytes (%.2f parts), bound %d bytes", rise, float64(rise)/float64(tc.wantPart), bound)
+			if rise > bound+slack {
+				t.Errorf("peak heap rise = %d bytes, want at most part_size × (concurrency + 2) + 1 = %d, within %d", rise, bound, slack)
 			}
 		})
 	}

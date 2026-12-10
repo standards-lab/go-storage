@@ -114,12 +114,12 @@ of its concurrent `Put`s.
 floor, and at the service's 10,000-part limit admits a body of unknown size up to 80 GiB; a
 declared `Size` raises the part size as far as it needs. The part ceiling is S3's 5 GiB. Four
 parts in flight, within the same 1 to 32 as `azureblob`'s workers, overlap request latency. A
-`Put` holds more memory than on `azureblob`. A part is twice a block, transfermanager reads ahead
-of the parts in flight, and while the upload starts, `Put`'s own buffer, which decides between one
-`PutObject` and a multipart upload, is still held beside transfermanager's. The package
-documentation counts the bytes: at the defaults a multipart `Put` reads 48 MiB ahead of the parts
-the service has acknowledged and holds up to 64 MiB while it starts. A body of at most one part is
-one `PutObject` sent from that buffer. As with `azureblob`, a process holds the per-`Put` figure
+`Put` holds more memory than on `azureblob`. A part is twice a block, and transfermanager holds its
+first read, a part and one byte that decides between one `PutObject` and a multipart upload, beside
+the parts in flight; `Put` keeps no buffer of its own. The package documentation counts the bytes:
+at the defaults a multipart `Put` holds at most 48 MiB of its body, and one byte, from the start of
+the upload to its end, whether its size is declared or not. A body of at most one part is one
+`PutObject` sent from that first read. As with `azureblob`, a process holds the per-`Put` figure
 once for each of its concurrent `Put`s.
 
 ## What the SDKs do beneath the adapters

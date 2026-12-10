@@ -1,7 +1,6 @@
 package s3
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -17,22 +16,22 @@ import (
 	"github.com/aws/aws-sdk-go-v2/feature/s3/transfermanager"
 	awss3 "github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/smithy-go"
-	smithymiddleware "github.com/aws/smithy-go/middleware"
 
 	"github.com/standards-lab/go-storage"
 )
 
 const defaultContentType = "application/octet-stream"
 
-// Put sends a body of at most one part as a single PutObject and a longer
-// one as a multipart upload through transfermanager, so the object appears
-// whole or not at all. It reads the body through a part and one byte more
-// into memory to decide. A body that fits is sent from that buffer, which
-// is seekable, as the SDK needs to sign a request over plain HTTP, with its
-// length and content type: application/octet-stream when opts gives none.
-// A longer body, of declared or unknown size, streams on: transfermanager
-// uploads it a part at a time, concurrency parts in flight, holding the
-// parts the package documentation counts in memory, never the whole body.
+// Put sends a body through transfermanager, so the object appears whole or
+// not at all: a body of at most one part as a single PutObject and a longer
+// one as a multipart upload. transfermanager reads the body through a part
+// and one byte more into memory to decide; Put keeps no buffer of its own.
+// A body that fits is sent from that read, which is seekable, as the SDK
+// needs to sign a request over plain HTTP, with its length and content
+// type: application/octet-stream when opts gives none. A longer body, of
+// declared or unknown size, streams on: transfermanager uploads it a part
+// at a time, concurrency parts in flight, holding the parts the package
+// documentation counts in memory, never the whole body.
 //
 // A failure of body, or a body shorter or longer than a declared Size, fails
 // Put. Before the decision it has sent nothing. During a multipart upload, a
@@ -72,54 +71,39 @@ func (c *Client) Put(ctx context.Context, key string, body io.Reader, opts stora
 	}
 
 	src := &bodyReader{r: body, size: opts.Size}
-	var buf bytes.Buffer
+	in := &transfermanager.UploadObjectInput{
+		Bucket:      aws.String(c.bucket),
+		Key:         aws.String(key),
+		Body:        src,
+		ContentType: aws.String(contentType),
+	}
 	if opts.Size > 0 {
-		buf.Grow(int(min(opts.Size, c.partSize+1)))
+		in.ContentLength = aws.Int64(opts.Size)
 	}
-	n, err := buf.ReadFrom(io.LimitReader(src, c.partSize+1))
+	out, err := c.uploader.UploadObject(ctx, in, c.partOptions(opts.Size))
 	if err != nil {
-		return storage.Object{}, fmt.Errorf("s3: read body: %w", err)
+		return storage.Object{}, c.failedUpload(ctx, key, src, err)
 	}
-
-	obj := storage.Object{Key: key, ContentType: contentType}
-	var meta smithymiddleware.Metadata
-	if n <= c.partSize {
-		out, err := c.s3.PutObject(ctx, &awss3.PutObjectInput{
-			Bucket:        aws.String(c.bucket),
-			Key:           aws.String(key),
-			Body:          bytes.NewReader(buf.Bytes()),
-			ContentLength: aws.Int64(n),
-			ContentType:   aws.String(contentType),
-		})
-		if err != nil {
-			return storage.Object{}, classify(err)
-		}
-		obj.ETag, meta = entityTag(out.ETag), out.ResultMetadata
-	} else {
-		in := &transfermanager.UploadObjectInput{
-			Bucket:      aws.String(c.bucket),
-			Key:         aws.String(key),
-			Body:        io.MultiReader(&buf, src),
-			ContentType: aws.String(contentType),
-		}
-		if opts.Size > 0 {
-			in.ContentLength = aws.Int64(opts.Size)
-		}
-		out, err := c.uploader.UploadObject(ctx, in)
-		if err != nil {
-			return storage.Object{}, c.failedUpload(ctx, key, src, err)
-		}
-		obj.ETag, meta = entityTag(out.ETag), out.ResultMetadata
-	}
-	obj.Size = src.n
+	obj := storage.Object{Key: key, Size: src.n, ContentType: contentType, ETag: entityTag(out.ETag)}
 
 	head, headErr := c.s3.HeadObject(ctx, &awss3.HeadObjectInput{Bucket: aws.String(c.bucket), Key: aws.String(key)})
 	if headErr == nil && entityTag(head.ETag) == obj.ETag {
 		obj.ModifiedAt = aws.ToTime(head.LastModified).UTC()
-	} else if date, ok := awsmiddleware.GetServerTime(meta); ok {
+	} else if date, ok := awsmiddleware.GetServerTime(out.ResultMetadata); ok {
 		obj.ModifiedAt = date.UTC()
 	}
 	return obj, nil
+}
+
+func (c *Client) partOptions(size int64) func(*transfermanager.Options) {
+	partSize := c.partSize
+	if size/partSize >= maxUploadParts {
+		partSize = size/maxUploadParts + 1
+	}
+	return func(o *transfermanager.Options) {
+		o.PartSizeBytes = partSize
+		o.MultipartUploadThreshold = partSize + 1
+	}
 }
 
 func (c *Client) failedUpload(ctx context.Context, key string, src *bodyReader, err error) error {
