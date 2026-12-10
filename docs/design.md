@@ -146,9 +146,9 @@ Each adapter works around SDK behavior that the adapter's package documentation 
 - **transfermanager's options.** Its threshold is set to the part size plus one byte, so
   transfermanager itself sends a body of at most one part as one `PutObject` and a longer one as a
   multipart upload; `Put` hands it every body and keeps no buffer of its own. transfermanager's
-  concurrency is its number of part workers,
-  so it bounds the `UploadPart` requests in flight, and its fail timeout gives the abort after a
-  failure a context of its own, so the caller's cancellation does not cancel the abort too.
+  concurrency is its number of part workers, so it bounds the `UploadPart` requests in flight, and
+  its fail timeout gives the abort after a failure a context of its own, so the caller's
+  cancellation does not cancel the abort too.
 - **transfermanager's log.** transfermanager v0.6.5 writes a failed `CompleteMultipartUpload` to
   the standard library's logger with `log.Printf` and then aborts the upload. A library that
   returns its errors writes nothing to a process-wide logger, so `Put` hands `UploadObject`, through

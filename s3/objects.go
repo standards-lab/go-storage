@@ -44,15 +44,15 @@ const defaultContentType = "application/octet-stream"
 // transfermanager neither aborts nor writes the failure to the standard
 // library's logger, and Put writes nothing there either. Put's error leaves
 // out a failure of transfermanager's abort, which transfermanager joins to
-// the upload's failure; Put's own abort that still fails is named in Put's error, since
-// the upload's parts may then remain until a lifecycle rule removes them.
-// Put's abort runs on a context detached from ctx and bounded at 30 seconds,
-// so a cancelled Put still aborts what it started, and it treats
-// NoSuchUpload, the answer for an upload already aborted, as success. A
-// failure of body is returned wrapped and unclassified; any other failure is
-// classified. Either begins "s3:", a failure transfermanager reports
-// included, and an abort named in the error leaves the upload failure's
-// classification as it was.
+// the upload's failure; Put's own abort that still fails is named in Put's
+// error, since the upload's parts may then remain until a lifecycle rule
+// removes them. Put's abort runs on a context detached from ctx and bounded
+// at 30 seconds, so a cancelled Put still aborts what it started, and it
+// treats NoSuchUpload, the answer for an upload already aborted, as
+// success. A failure of body is returned wrapped and unclassified; any other
+// failure is classified. Either begins "s3:", a failure transfermanager
+// reports included, and an abort named in the error leaves the upload
+// failure's classification as it was.
 //
 // Neither PutObject's answer nor CompleteMultipartUpload's carries a
 // Last-Modified, so a HeadObject follows either for the ModifiedAt the

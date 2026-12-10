@@ -109,11 +109,10 @@
 // [Client.Put] is all or nothing: it sends a body through transfermanager,
 // one of at most one part as a single PutObject and a longer one as a
 // multipart upload, aborted on failure; its doc comment states how it reads
-// the body, aborts, and reports ModifiedAt. Put writes nothing to the
-// standard library's logger, a failed CompleteMultipartUpload included,
-// which transfermanager would log; it returns every failure instead. An upload in progress is not an
-// object: Get, Stat, and List do not see it until it completes, and its
-// ETag then has the multipart form "<hex>-<parts>".
+// the body, aborts, keeps a failure out of the standard library's logger,
+// and reports ModifiedAt. An upload in progress is not an object: Get,
+// Stat, and List do not see it until it completes, and its ETag then has
+// the multipart form "<hex>-<parts>".
 //
 // [Client.Get] sends GetObject and streams its body, resuming a failed read
 // as the try_timeout entry describes. The SDK validates a body's checksum,
