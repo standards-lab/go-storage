@@ -8,11 +8,13 @@ sub-module only; the base module keeps its own.
 
 ## [Unreleased]
 
+## [v0.8.0] - 2026-12-10
+
 ### Changed
 
-- **Breaking:** The `go-core` requirement is v0.14.0. Its v0.13.0 changes `EventKind.Raise` to take
-  an `event.RaiseOptions`, so an importer that calls it changes with this upgrade. The provider's
-  own API is unchanged.
+- **Breaking:** The `go-storage` requirement is v0.9.0, which requires `go-core` v0.15.0. go-core's
+  v0.13.0 changes `EventKind.Raise` to take an `event.RaiseOptions`, so an importer that calls it
+  changes with this upgrade. The provider's own API is unchanged.
 - `azcore` is v1.24.1 and `azblob` v1.8.4.
 - The indirect `github.com/pierrec/lz4/v4` requirement moves from v4.1.28 to v4.1.35. Its author
   retracted v4.1.28 because `Reader.WriteTo` dropped data after a partial `Read`.
@@ -155,7 +157,8 @@ sub-module only; the base module keeps its own.
   against a real service, gated on `AZUREBLOB_TEST_ENDPOINT` so they skip on the unit tier.
 - Requires `github.com/standards-lab/go-storage` v0.1.0.
 
-[Unreleased]: https://github.com/standards-lab/go-storage/compare/azureblob/v0.7.0...HEAD
+[Unreleased]: https://github.com/standards-lab/go-storage/compare/azureblob/v0.8.0...HEAD
+[v0.8.0]: https://github.com/standards-lab/go-storage/releases/tag/azureblob/v0.8.0
 [v0.7.0]: https://github.com/standards-lab/go-storage/releases/tag/azureblob/v0.7.0
 [v0.6.0]: https://github.com/standards-lab/go-storage/releases/tag/azureblob/v0.6.0
 [v0.5.0]: https://github.com/standards-lab/go-storage/releases/tag/azureblob/v0.5.0

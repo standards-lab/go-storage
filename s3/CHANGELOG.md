@@ -7,11 +7,13 @@ changelog covers this sub-module only; the base module keeps its own.
 
 ## [Unreleased]
 
+## [v0.4.0] - 2026-12-10
+
 ### Changed
 
-- **Breaking:** The `go-core` requirement is v0.14.0. Its v0.13.0 changes `EventKind.Raise` to take
-  an `event.RaiseOptions`, so an importer that calls it changes with this upgrade. The provider's
-  own API is unchanged.
+- **Breaking:** The `go-storage` requirement is v0.9.0, which requires `go-core` v0.15.0. go-core's
+  v0.13.0 changes `EventKind.Raise` to take an `event.RaiseOptions`, so an importer that calls it
+  changes with this upgrade. The provider's own API is unchanged.
 - The aws-sdk-go-v2 requirements are `aws-sdk-go-v2` v1.49.1, `credentials` v1.21.10,
   `feature/s3/transfermanager` v0.6.5 and `service/s3` v1.118.0, and the `smithy-go`
   requirement is v1.29.0.
@@ -99,7 +101,8 @@ changelog covers this sub-module only; the base module keeps its own.
   `Date` when the `HeadObject` fails or finds another version.
 - Requires `github.com/standards-lab/go-storage` v0.6.0.
 
-[Unreleased]: https://github.com/standards-lab/go-storage/compare/s3/v0.3.0...HEAD
+[Unreleased]: https://github.com/standards-lab/go-storage/compare/s3/v0.4.0...HEAD
+[v0.4.0]: https://github.com/standards-lab/go-storage/releases/tag/s3/v0.4.0
 [v0.3.0]: https://github.com/standards-lab/go-storage/releases/tag/s3/v0.3.0
 [v0.2.0]: https://github.com/standards-lab/go-storage/releases/tag/s3/v0.2.0
 [v0.1.0]: https://github.com/standards-lab/go-storage/releases/tag/s3/v0.1.0

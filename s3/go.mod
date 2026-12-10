@@ -8,7 +8,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/feature/s3/transfermanager v0.6.5
 	github.com/aws/aws-sdk-go-v2/service/s3 v1.118.0
 	github.com/aws/smithy-go v1.29.0
-	github.com/standards-lab/go-storage v0.8.0
+	github.com/standards-lab/go-storage v0.9.0
 )
 
 require (
@@ -20,5 +20,5 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/internal/checksum v1.11.17 // indirect
 	github.com/aws/aws-sdk-go-v2/service/internal/presigned-url v1.14.16 // indirect
 	github.com/aws/aws-sdk-go-v2/service/internal/s3shared v1.20.16 // indirect
-	github.com/standards-lab/go-core v0.14.0 // indirect
+	github.com/standards-lab/go-core v0.15.0 // indirect
 )
