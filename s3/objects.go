@@ -35,12 +35,16 @@ const defaultContentType = "application/octet-stream"
 //
 // A failure of body, or a body shorter or longer than a declared Size, fails
 // Put. Before the decision it has sent nothing. During a multipart upload, a
-// failure of body, a part, the completion, or ctx aborts the upload:
-// transfermanager aborts on a context of its own, and Put sends one more
-// AbortMultipartUpload for the same upload ID, because S3 advises a repeat
-// abort to free parts still in flight. Put's error leaves out a failure of
-// transfermanager's abort, which transfermanager joins to the upload's
-// failure; Put's own abort that still fails is named in Put's error, since
+// failure of body, a part, or ctx aborts the upload: transfermanager aborts
+// on a context of its own, and Put sends one more AbortMultipartUpload for
+// the same upload ID, because S3 advises a repeat abort to free parts still
+// in flight. A failed CompleteMultipartUpload is aborted once, by Put alone,
+// since no part is in flight by then: Put hands transfermanager a client
+// whose CompleteMultipartUpload keeps the failure from it, so
+// transfermanager neither aborts nor writes the failure to the standard
+// library's logger, and Put writes nothing there either. Put's error leaves
+// out a failure of transfermanager's abort, which transfermanager joins to
+// the upload's failure; Put's own abort that still fails is named in Put's error, since
 // the upload's parts may then remain until a lifecycle rule removes them.
 // Put's abort runs on a context detached from ctx and bounded at 30 seconds,
 // so a cancelled Put still aborts what it started, and it treats
@@ -80,9 +84,17 @@ func (c *Client) Put(ctx context.Context, key string, body io.Reader, opts stora
 	if opts.Size > 0 {
 		in.ContentLength = aws.Int64(opts.Size)
 	}
-	out, err := c.uploader.UploadObject(ctx, in, c.partOptions(opts.Size))
+	hold := &completionHold{S3APIClient: c.s3}
+	out, err := c.uploader.UploadObject(ctx, in, c.partOptions(opts.Size), func(o *transfermanager.Options) { o.S3 = hold })
 	if err != nil {
-		return storage.Object{}, c.failedUpload(ctx, key, src, err)
+		uploadID := ""
+		if mpErr, ok := errors.AsType[transfermanager.MultipartUploadError](err); ok && mpErr.UploadID() != "" {
+			uploadID, err = mpErr.UploadID(), withoutAbortFailure(errors.Unwrap(mpErr))
+		}
+		return storage.Object{}, c.failedUpload(ctx, key, src, uploadID, err)
+	}
+	if hold.err != nil {
+		return storage.Object{}, c.failedUpload(ctx, key, src, hold.uploadID, hold.err)
 	}
 	obj := storage.Object{Key: key, Size: src.n, ContentType: contentType, ETag: entityTag(out.ETag)}
 
@@ -106,11 +118,26 @@ func (c *Client) partOptions(size int64) func(*transfermanager.Options) {
 	}
 }
 
-func (c *Client) failedUpload(ctx context.Context, key string, src *bodyReader, err error) error {
+type completionHold struct {
+	transfermanager.S3APIClient
+	uploadID string
+	err      error
+}
+
+func (h *completionHold) CompleteMultipartUpload(ctx context.Context, in *awss3.CompleteMultipartUploadInput, optFns ...func(*awss3.Options)) (*awss3.CompleteMultipartUploadOutput, error) {
+	out, err := h.S3APIClient.CompleteMultipartUpload(ctx, in, optFns...)
+	if err != nil {
+		h.uploadID, h.err = aws.ToString(in.UploadId), err
+		return &awss3.CompleteMultipartUploadOutput{}, nil
+	}
+	return out, nil
+}
+
+func (c *Client) failedUpload(ctx context.Context, key string, src *bodyReader, uploadID string, err error) error {
 	var abortErr error
-	if mpErr, ok := errors.AsType[transfermanager.MultipartUploadError](err); ok && mpErr.UploadID() != "" {
-		err = fmt.Errorf("multipart upload %s: %w", mpErr.UploadID(), withoutAbortFailure(errors.Unwrap(mpErr)))
-		abortErr = c.abortUpload(ctx, key, mpErr.UploadID())
+	if uploadID != "" {
+		err = fmt.Errorf("multipart upload %s: %w", uploadID, err)
+		abortErr = c.abortUpload(ctx, key, uploadID)
 	}
 	if src.err != nil {
 		err = fmt.Errorf("s3: read body: %w", src.err)

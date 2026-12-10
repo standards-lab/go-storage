@@ -148,6 +148,16 @@ Each adapter works around SDK behavior that the adapter's package documentation 
   transfermanager only a longer one. transfermanager's concurrency is its number of part workers,
   so it bounds the `UploadPart` requests in flight, and its fail timeout gives the abort after a
   failure a context of its own, so the caller's cancellation does not cancel the abort too.
+- **transfermanager's log.** transfermanager v0.6.5 writes a failed `CompleteMultipartUpload` to
+  the standard library's logger with `log.Printf` and then aborts the upload. A library that
+  returns its errors writes nothing to a process-wide logger, so `Put` hands `UploadObject`, through
+  its per-call options, a client that wraps its own and whose `CompleteMultipartUpload` records a
+  failure and answers transfermanager with an empty success. transfermanager then logs nothing and
+  aborts nothing, and its output goes unused: `Put` aborts the upload once itself, on its detached
+  30-second context with `NoSuchUpload` counted as success, and returns the completion's failure,
+  classified, with any abort failure named. Every part has finished before transfermanager
+  completes, so one abort leaves nothing in flight. Any other failure takes transfermanager's own
+  path, which logs nothing.
 - **Times.** The Azure SDK parses a `Last-Modified` header with `time.RFC1123`, and the AWS SDK
   falls back to RFC 850 for a date that is not an IMF-fixdate; either places the time in a fixed
   "GMT" zone, or in `time.Local` on a host whose zone abbreviates GMT, such as Europe/London.

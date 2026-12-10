@@ -109,7 +109,9 @@
 // [Client.Put] is all or nothing: it sends a body through transfermanager,
 // one of at most one part as a single PutObject and a longer one as a
 // multipart upload, aborted on failure; its doc comment states how it reads
-// the body, aborts, and reports ModifiedAt. An upload in progress is not an
+// the body, aborts, and reports ModifiedAt. Put writes nothing to the
+// standard library's logger, a failed CompleteMultipartUpload included,
+// which transfermanager would log; it returns every failure instead. An upload in progress is not an
 // object: Get, Stat, and List do not see it until it completes, and its
 // ETag then has the multipart form "<hex>-<parts>".
 //

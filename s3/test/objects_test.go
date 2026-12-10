@@ -11,9 +11,11 @@ import (
 	"hash/crc32"
 	"html"
 	"io"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"runtime"
 	"slices"
 	"strconv"
@@ -579,20 +581,21 @@ func TestPut_MultipartFailuresAbort(t *testing.T) {
 		size     int64
 		m        multipart
 		complete bool
+		aborts   int
 		want     func(error) bool
 	}{
 		{"body fails midway", io.MultiReader(sevenMiB(), iotest.ErrReader(broke)), 0, multipart{}, false,
-			func(err error) bool { return errors.Is(err, broke) && !errors.Is(err, storage.ErrUnavailable) }},
-		{"shorter than declared", sevenMiB(), 12 << 20, multipart{}, false, func(err error) bool {
+			2, func(err error) bool { return errors.Is(err, broke) && !errors.Is(err, storage.ErrUnavailable) }},
+		{"shorter than declared", sevenMiB(), 12 << 20, multipart{}, false, 2, func(err error) bool {
 			return errors.Is(err, io.ErrUnexpectedEOF) && strings.Contains(err.Error(), "short of the declared size")
 		}},
-		{"longer than declared", bytes.NewReader(make([]byte, 12<<20)), 11 << 20, multipart{}, false, func(err error) bool {
+		{"longer than declared", bytes.NewReader(make([]byte, 12<<20)), 11 << 20, multipart{}, false, 2, func(err error) bool {
 			return strings.Contains(err.Error(), "longer than the declared size")
 		}},
 		{"part fails", sevenMiB(), 0, multipart{part: failWith(http.StatusServiceUnavailable, "ServiceUnavailable")}, false,
-			func(err error) bool { return errors.Is(err, storage.ErrUnavailable) }},
+			2, func(err error) bool { return errors.Is(err, storage.ErrUnavailable) }},
 		{"completion fails", sevenMiB(), 0, multipart{complete: failWith(http.StatusInternalServerError, "InternalError")}, true,
-			func(err error) bool { return errors.Is(err, storage.ErrUnavailable) }},
+			1, func(err error) bool { return errors.Is(err, storage.ErrUnavailable) }},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -607,7 +610,48 @@ func TestPut_MultipartFailuresAbort(t *testing.T) {
 			if strings.Contains(err.Error(), "parts may remain") {
 				t.Errorf("Put = %v, want no abort failure", err)
 			}
-			wantAborts(t, svc.Requests(), 2, tc.complete)
+			wantAborts(t, svc.Requests(), tc.aborts, tc.complete)
+		})
+	}
+}
+
+func TestPut_FailedCompletionLogsNothingAndAbortsOnce(t *testing.T) {
+	cases := []struct {
+		name   string
+		abort  http.HandlerFunc
+		remain bool
+	}{
+		{"abort succeeds", status(http.StatusNoContent), false},
+		{"abort answers NoSuchUpload", failWith(http.StatusNotFound, "NoSuchUpload"), false},
+		{"abort fails", failWith(http.StatusForbidden, "AccessDenied"), true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			m := multipart{
+				etag:     `"never"`,
+				complete: failWith(http.StatusInternalServerError, "InternalError"),
+				abort:    tc.abort,
+			}
+			svc := newService(t, m.handler())
+			c := newClient(t, testConfig(t, svc.endpoint(), map[string]string{"part_size": strconv.Itoa(testPartSize)}))
+
+			var logged bytes.Buffer
+			log.SetOutput(&logged)
+			defer log.SetOutput(os.Stderr)
+			_, err := c.Put(t.Context(), "k", bytes.NewReader(make([]byte, 7<<20)), storage.PutOptions{})
+			log.SetOutput(os.Stderr)
+
+			if logged.Len() != 0 {
+				t.Errorf("standard logger wrote %q, want nothing", logged.String())
+			}
+			if errorCode(err) != "InternalError" || !strings.HasPrefix(err.Error(), "s3: ") || !strings.Contains(err.Error(), "multipart upload "+testUploadID+": ") {
+				t.Fatalf("Put = %v, want the completion's InternalError for upload %s", err, testUploadID)
+			}
+			wantOnly(t, "Put", err, storage.ErrUnavailable)
+			if got := strings.Contains(err.Error(), "parts may remain"); got != tc.remain {
+				t.Errorf("Put = %v, want an abort failure named: %v", err, tc.remain)
+			}
+			wantAborts(t, svc.Requests(), 1, true)
 		})
 	}
 }

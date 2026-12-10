@@ -26,6 +26,10 @@ changelog covers this sub-module only; the base module keeps its own.
   buffer of its own to decide between one `PutObject` and a multipart upload; transfermanager
   decides from its first read. A one-part `Put` now carries a CRC32 checksum, as each part of a
   multipart upload does, and its failure begins `s3:`, as a multipart upload's does.
+- A failed `CompleteMultipartUpload` writes nothing to the standard library's logger, where
+  transfermanager logged it. `Put` aborts the upload once, where transfermanager and `Put` each
+  aborted it, treats `NoSuchUpload` as success, and returns the completion's failure, classified,
+  with any abort failure named, as before.
 
 ## [v0.3.0] - 2026-11-11
 
