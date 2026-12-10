@@ -7,6 +7,8 @@ only; each provider sub-module keeps its own.
 
 ## [Unreleased]
 
+## [v0.9.0] - 2026-12-10
+
 ### Changed
 
 - **Breaking:** The `go-core` requirement is v0.15.0. Its v0.13.0 changes `EventKind.Raise` to take
@@ -24,6 +26,7 @@ only; each provider sub-module keeps its own.
   go-core's and go-database's run, whose `upgrade` moves exactly what its `report` lists. It
   reports each module's go directive, its toolchain line, and its direct and Go tool requirements,
   not every indirect requirement.
+- `mise run up` and `mise run down` are now `mise run blob:up` and `mise run blob:down`.
 
 ## [v0.8.0] - 2026-11-11
 
@@ -262,7 +265,8 @@ which makes the same change to its own constructors.
   entity-tag form and equal across `Put`, `Get`, `Stat`, and `List`. `Fake` enforces `Size`
   and reports a quoted ETag.
 
-[Unreleased]: https://github.com/standards-lab/go-storage/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/standards-lab/go-storage/compare/v0.9.0...HEAD
+[v0.9.0]: https://github.com/standards-lab/go-storage/releases/tag/v0.9.0
 [v0.8.0]: https://github.com/standards-lab/go-storage/releases/tag/v0.8.0
 [v0.7.0]: https://github.com/standards-lab/go-storage/releases/tag/v0.7.0
 [v0.6.0]: https://github.com/standards-lab/go-storage/releases/tag/v0.6.0

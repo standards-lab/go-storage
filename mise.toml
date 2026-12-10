@@ -14,12 +14,12 @@ GO_MODULES = ". azureblob s3"
 HOLDS = '''
 '''
 
-[tasks.up]
-description = "Start every harness service and wait until each is healthy"
+[tasks."blob:up"]
+description = "Start every acceptance service and wait until each is healthy"
 run = "docker compose up -d --wait --build"
 
-[tasks.down]
-description = "Stop the harness, discarding its data"
+[tasks."blob:down"]
+description = "Stop the acceptance services, discarding their data"
 run = "docker compose down"
 
 [tasks.currency]

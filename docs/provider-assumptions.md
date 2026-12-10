@@ -7,7 +7,7 @@ the service that contradicts one invalidates the text that states it.
 and `--loose` (`compose/azurite/Dockerfile`), and no live Azure account has run it. The Azure SDK
 sends an `x-ms-version` that Azurite rejects unless its version check is off, and `--loose` ignores
 the headers Azurite doesn't support. The image defines no health check and has no curl, so the
-harness checks readiness with busybox `nc` on the blob port. Three claims rest on Azure's
+acceptance stack checks readiness with busybox `nc` on the blob port. Three claims rest on Azure's
 documentation alone:
 
 - **`ValidateKey`'s rules and the container-name rules `New` applies.** They come from Azure's
@@ -61,9 +61,9 @@ neither behavior. Each SeaweedFS side is what the acceptance tests observe again
 
 - **A write to a missing bucket.** SeaweedFS creates the bucket on an admin's upload unless
   `-s3.autoCreateBucket=false`; AWS answers `NoSuchBucket`. With the default on, the
-  missing-container checks cannot pass, so the harness turns it off.
+  missing-container checks cannot pass, so the acceptance stack turns it off.
 - **Readiness.** SeaweedFS's gateway answers unsigned requests before it has loaded its admin
-  credential, so the harness waits for a listing signed with that credential: the
+  credential, so the acceptance stack waits for a listing signed with that credential: the
   `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` that SeaweedFS reads at startup and the s3
   acceptance tests sign with.
 - **The signature region.** SeaweedFS accepts any region in a signature; AWS requires the

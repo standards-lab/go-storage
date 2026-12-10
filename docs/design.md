@@ -143,9 +143,10 @@ Each adapter works around SDK behavior that the adapter's package documentation 
   credentials file and takes none of its options from the environment, so `s3.New` sets every
   option it builds. Request middleware still reads a few environment variables that shape only
   headers such as the user agent.
-- **transfermanager's options.** Its threshold is set to the part size, so it would take a
-  body of one part as a multipart upload; `Put` sends that body as a `PutObject` itself and hands
-  transfermanager only a longer one. transfermanager's concurrency is its number of part workers,
+- **transfermanager's options.** Its threshold is set to the part size plus one byte, so
+  transfermanager itself sends a body of at most one part as one `PutObject` and a longer one as a
+  multipart upload; `Put` hands it every body and keeps no buffer of its own. transfermanager's
+  concurrency is its number of part workers,
   so it bounds the `UploadPart` requests in flight, and its fail timeout gives the abort after a
   failure a context of its own, so the caller's cancellation does not cancel the abort too.
 - **transfermanager's log.** transfermanager v0.6.5 writes a failed `CompleteMultipartUpload` to
