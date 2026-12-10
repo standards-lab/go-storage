@@ -12,9 +12,9 @@ changelog covers this sub-module only; the base module keeps its own.
 - **Breaking:** The `go-core` requirement is v0.14.0. Its v0.13.0 changes `EventKind.Raise` to take
   an `event.RaiseOptions`, so an importer that calls it changes with this upgrade. The provider's
   own API is unchanged.
-- The aws-sdk-go-v2 requirements are `aws-sdk-go-v2` v1.48.2, `credentials` v1.21.5,
-  `feature/s3/transfermanager` v0.5.14 and `service/s3` v1.116.2, and the `smithy-go`
-  requirement is v1.28.11.
+- The aws-sdk-go-v2 requirements are `aws-sdk-go-v2` v1.49.1, `credentials` v1.21.10,
+  `feature/s3/transfermanager` v0.6.5 and `service/s3` v1.118.0, and the `smithy-go`
+  requirement is v1.29.0.
 - The provider's unit and acceptance tests sit in `s3/test/` as an external test package;
   `mise run acceptance:s3` runs them there. No exported API changes.
 

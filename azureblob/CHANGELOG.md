@@ -13,6 +13,9 @@ sub-module only; the base module keeps its own.
 - **Breaking:** The `go-core` requirement is v0.14.0. Its v0.13.0 changes `EventKind.Raise` to take
   an `event.RaiseOptions`, so an importer that calls it changes with this upgrade. The provider's
   own API is unchanged.
+- `azcore` is v1.24.1 and `azblob` v1.8.4.
+- The indirect `github.com/pierrec/lz4/v4` requirement moves from v4.1.28 to v4.1.35. Its author
+  retracted v4.1.28 because `Reader.WriteTo` dropped data after a partial `Read`.
 - The provider's unit and acceptance tests sit in `azureblob/test/` as an external test package;
   `mise run acceptance:azureblob` runs them there. No exported API changes.
 
