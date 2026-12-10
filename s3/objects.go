@@ -38,11 +38,12 @@ const defaultContentType = "application/octet-stream"
 // failure of body, a part, or ctx aborts the upload: transfermanager aborts
 // on a context of its own, and Put sends one more AbortMultipartUpload for
 // the same upload ID, because S3 advises a repeat abort to free parts still
-// in flight. A failed CompleteMultipartUpload is aborted once, by Put alone,
-// since no part is in flight by then: Put hands transfermanager a client
-// whose CompleteMultipartUpload keeps the failure from it, so
-// transfermanager neither aborts nor writes the failure to the standard
-// library's logger, and Put writes nothing there either. Put's error leaves
+// in flight. After a failed CompleteMultipartUpload, Put alone aborts the
+// upload, once, since no part is in flight by then: Put hands transfermanager
+// a client whose CompleteMultipartUpload records the failure for Put and
+// answers transfermanager with success, so transfermanager neither aborts
+// nor writes the failure to the standard library's logger, and Put writes
+// nothing there either. Put's error leaves
 // out a failure of transfermanager's abort, which transfermanager joins to
 // the upload's failure; Put's own abort that still fails is named in Put's
 // error, since the upload's parts may then remain until a lifecycle rule
