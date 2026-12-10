@@ -15,7 +15,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
 	"runtime"
 	"slices"
 	"strconv"
@@ -576,26 +575,22 @@ func TestPut_MultipartFailuresAbort(t *testing.T) {
 	broke := errors.New("source broke")
 	sevenMiB := func() io.Reader { return bytes.NewReader(make([]byte, 7<<20)) }
 	cases := []struct {
-		name     string
-		body     io.Reader
-		size     int64
-		m        multipart
-		complete bool
-		aborts   int
-		want     func(error) bool
+		name string
+		body io.Reader
+		size int64
+		m    multipart
+		want func(error) bool
 	}{
-		{"body fails midway", io.MultiReader(sevenMiB(), iotest.ErrReader(broke)), 0, multipart{}, false,
-			2, func(err error) bool { return errors.Is(err, broke) && !errors.Is(err, storage.ErrUnavailable) }},
-		{"shorter than declared", sevenMiB(), 12 << 20, multipart{}, false, 2, func(err error) bool {
+		{"body fails midway", io.MultiReader(sevenMiB(), iotest.ErrReader(broke)), 0, multipart{},
+			func(err error) bool { return errors.Is(err, broke) && !errors.Is(err, storage.ErrUnavailable) }},
+		{"shorter than declared", sevenMiB(), 12 << 20, multipart{}, func(err error) bool {
 			return errors.Is(err, io.ErrUnexpectedEOF) && strings.Contains(err.Error(), "short of the declared size")
 		}},
-		{"longer than declared", bytes.NewReader(make([]byte, 12<<20)), 11 << 20, multipart{}, false, 2, func(err error) bool {
+		{"longer than declared", bytes.NewReader(make([]byte, 12<<20)), 11 << 20, multipart{}, func(err error) bool {
 			return strings.Contains(err.Error(), "longer than the declared size")
 		}},
-		{"part fails", sevenMiB(), 0, multipart{part: failWith(http.StatusServiceUnavailable, "ServiceUnavailable")}, false,
-			2, func(err error) bool { return errors.Is(err, storage.ErrUnavailable) }},
-		{"completion fails", sevenMiB(), 0, multipart{complete: failWith(http.StatusInternalServerError, "InternalError")}, true,
-			1, func(err error) bool { return errors.Is(err, storage.ErrUnavailable) }},
+		{"part fails", sevenMiB(), 0, multipart{part: failWith(http.StatusServiceUnavailable, "ServiceUnavailable")},
+			func(err error) bool { return errors.Is(err, storage.ErrUnavailable) }},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -610,7 +605,7 @@ func TestPut_MultipartFailuresAbort(t *testing.T) {
 			if strings.Contains(err.Error(), "parts may remain") {
 				t.Errorf("Put = %v, want no abort failure", err)
 			}
-			wantAborts(t, svc.Requests(), tc.aborts, tc.complete)
+			wantAborts(t, svc.Requests(), 2, false)
 		})
 	}
 }
@@ -636,10 +631,9 @@ func TestPut_FailedCompletionLogsNothingAndAbortsOnce(t *testing.T) {
 			c := newClient(t, testConfig(t, svc.endpoint(), map[string]string{"part_size": strconv.Itoa(testPartSize)}))
 
 			var logged bytes.Buffer
+			defer log.SetOutput(log.Writer())
 			log.SetOutput(&logged)
-			defer log.SetOutput(os.Stderr)
 			_, err := c.Put(t.Context(), "k", bytes.NewReader(make([]byte, 7<<20)), storage.PutOptions{})
-			log.SetOutput(os.Stderr)
 
 			if logged.Len() != 0 {
 				t.Errorf("standard logger wrote %q, want nothing", logged.String())
